@@ -1,0 +1,188 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoJSON CSV Validator</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  font-family: Arial, sans-serif;
+  background: #f1f5f9;
+  margin: 0;
+  padding: 25px;
+  color: #1e293b;
+}
+.container {
+  max-width: 800px;
+  margin: auto;
+  background: white;
+  padding: 30px;
+  border-radius: 12px;
+}
+h1 { color: #2563eb; }
+label {
+  display: block;
+  font-weight: bold;
+  margin-top: 20px;
+}
+input {
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  padding: 14px 20px;
+  border-radius: 6px;
+  margin-top: 20px;
+  cursor: pointer;
+}
+pre {
+  background: #f1f5f9;
+  padding: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>GeoJSON &amp; CSV Validator</h1>
+<p>Free open-source data comparison tool.</p>
+
+<label for="csv">Upload CSV File</label>
+<input type="file" id="csv" accept=".csv">
+
+<label for="geojson">Upload GeoJSON File</label>
+<input type="file" id="geojson" accept=".geojson,.json">
+
+<label for="field">Common ID Field</label>
+<input id="field" value="village_id">
+
+<button onclick="validate()">Validate Files</button>
+
+<h2>Validation Results</h2>
+<pre id="result">Upload both files to begin.</pre>
+
+<p>MIT License | Open Source</p>
+<p>Files are processed locally in your browser.</p>
+</div>
+
+<script>
+function parseCSV(text) {
+  const rows = [];
+  let row = [], value = "", quoted = false;
+  text = text.replace(/^\uFEFF/, "");
+
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') {
+        value += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (c === "," && !quoted) {
+      row.push(value);
+      value = "";
+    } else if ((c === "\n" || c === "\r") && !quoted) {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(value);
+      if (row.some(v => v.trim())) rows.push(row);
+      row = [];
+      value = "";
+    } else {
+      value += c;
+    }
+  }
+
+  if (quoted) throw new Error("Unclosed CSV quotation.");
+  row.push(value);
+  if (row.some(v => v.trim())) rows.push(row);
+  return rows;
+}
+
+async function validate() {
+  const output = document.getElementById("result");
+
+  try {
+    const csv = document.getElementById("csv").files[0];
+    const geo = document.getElementById("geojson").files[0];
+    const field = document.getElementById("field").value.trim();
+
+    if (!csv || !geo || !field) {
+      throw new Error("Select both files and enter an ID field.");
+    }
+
+    const rows = parseCSV(await csv.text());
+    if (!rows.length) throw new Error("CSV is empty.");
+
+    const headers = rows.shift().map(v => v.trim());
+    const index = headers.indexOf(field);
+
+    if (index === -1) {
+      throw new Error("ID field not found in CSV.");
+    }
+
+    const data = JSON.parse(await geo.text());
+
+    if (data.type !== "FeatureCollection" ||
+        !Array.isArray(data.features)) {
+      throw new Error("Expected a GeoJSON FeatureCollection.");
+    }
+
+    const csvIDs = rows.map(r => String(r[index] ?? "").trim());
+    const geoIDs = data.features.map(f =>
+      String(f?.properties?.[field] ?? "").trim()
+    );
+
+    const csvSet = new Set(csvIDs.filter(Boolean));
+    const geoSet = new Set(geoIDs.filter(Boolean));
+
+    const matched = [...csvSet].filter(id => geoSet.has(id));
+    const missing = [...csvSet].filter(id => !geoSet.has(id));
+    const extra = [...geoSet].filter(id => !csvSet.has(id));
+
+    function duplicates(ids) {
+      const seen = new Set();
+      const repeated = new Set();
+      for (const id of ids.filter(Boolean)) {
+        if (seen.has(id)) repeated.add(id);
+        seen.add(id);
+      }
+      return [...repeated];
+    }
+
+    output.textContent = [
+      "CSV Records: " + csvIDs.length,
+      "GeoJSON Features: " + geoIDs.length,
+      "Unique CSV IDs: " + csvSet.size,
+      "Unique GeoJSON IDs: " + geoSet.size,
+      "Matched IDs: " + matched.length,
+      "Missing in GeoJSON: " + missing.length,
+      "Extra in GeoJSON: " + extra.length,
+      "Blank CSV IDs: " + csvIDs.filter(v => !v).length,
+      "Blank GeoJSON IDs: " + geoIDs.filter(v => !v).length,
+      "",
+      "Missing IDs: " + (missing.join(", ") || "None"),
+      "Extra IDs: " + (extra.join(", ") || "None"),
+      "Duplicate CSV IDs: " + (duplicates(csvIDs).join(", ") || "None"),
+      "Duplicate GeoJSON IDs: " + (duplicates(geoIDs).join(", ") || "None")
+    ].join("\n");
+
+  } catch (error) {
+    output.textContent = "Error: " + error.message;
+  }
+}
+</script>
+</body>
+</html>
